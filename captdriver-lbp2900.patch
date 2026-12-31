@@ -1,0 +1,101 @@
+diff --git a/src/capt-status.c b/src/capt-status.c
+index 6a11c34..68c1d51 100644
+--- a/src/capt-status.c
++++ b/src/capt-status.c
+@@ -80,7 +80,7 @@ static void decode_status(const uint8_t *s, size_t size)
+ 
+ static void download_status(uint16_t cmd)
+ {
+-	uint8_t buf[0x10000];
++	static uint8_t buf[0x10000];
+ 	size_t size = sizeof(buf);
+ 	capt_sendrecv(cmd, NULL, 0, buf, &size);
+ 	decode_status(buf, size);
+diff --git a/src/prn_lbp2900.c b/src/prn_lbp2900.c
+index ba6b7ac..01abf47 100644
+--- a/src/prn_lbp2900.c
++++ b/src/prn_lbp2900.c
+@@ -327,6 +327,17 @@ static bool lbp2900_page_prologue(struct printer_state_s *state, const struct pa
+ 	return true;
+ }
+ 
++/* printer dropped the page and wants the START/UPLOAD sequence again */
++static bool needs_reinit(const struct capt_status_s *status)
++{
++	return FLAG(status, CAPT_FL_UNINIT1) || FLAG(status, CAPT_FL_UNINIT2);
++}
++
++static bool has_paper(const struct capt_status_s *status)
++{
++	return ! FLAG(status, CAPT_FL_NOPAPER1) && ! FLAG(status, CAPT_FL_NOPAPER2);
++}
++
+ static bool lbp2900_page_epilogue(struct printer_state_s *state, const struct page_dims_s *dims)
+ {
+ 	(void) dims;
+@@ -338,6 +349,10 @@ static bool lbp2900_page_epilogue(struct printer_state_s *state, const struct pa
+ 	while (1) {
+ 	  sleep(1);
+ 	  status = lbp2900_get_status(state->ops);
++	  if (needs_reinit(status)) {
++	    fprintf(stderr, "DEBUG: CAPT: printer needs reinit, resending page\n");
++	    return false;
++	  }
+ 	  if (status->page_received == status->page_decoding)
+ 	    break;
+ 	}
+@@ -355,6 +370,10 @@ static bool lbp2900_page_epilogue(struct printer_state_s *state, const struct pa
+ 		/* Interesting. Using page_printing here results in shifted print */
+ 		if (status->page_out == status->page_decoding)
+ 			return true;
++		if (needs_reinit(status)) {
++			fprintf(stderr, "DEBUG: CAPT: printer needs reinit, resending page\n");
++			return false;
++		}
+ 		if (FLAG(status, CAPT_FL_NOPAPER2) || FLAG(status, CAPT_FL_NOPAPER1)) {
+ 			fprintf(stderr, "DEBUG: CAPT: no paper\n");
+ 			if (FLAG(status, CAPT_FL_PRINTING) || FLAG(status, CAPT_FL_PROCESSING1))
+@@ -430,6 +449,10 @@ static void lbp2900_wait_user(struct printer_state_s *state)
+ 		if (FLAG(status, CAPT_FL_BUTTON_ON)) {
+ 			fprintf(stderr, "DEBUG: CAPT: button activated\n");
+ 		}
++		if (needs_reinit(status) && has_paper(status)) {
++			fprintf(stderr, "DEBUG: CAPT: paper present, resuming\n");
++			break;
++		}
+ 		if (FLAG(status, CAPT_FL_BUTTON)) {
+ 			fprintf(stderr, "DEBUG: CAPT: button pressed\n");
+ 			break;
+diff --git a/src/rastertocapt.c b/src/rastertocapt.c
+index 09f890d..6839aef 100644
+--- a/src/rastertocapt.c
++++ b/src/rastertocapt.c
+@@ -1,3 +1,4 @@
++#include <unistd.h>
+ /*
+  * Copyright (C) 2013 Alexey Galakhov <agalakhov@gmail.com>
+  *
+@@ -230,6 +231,8 @@ static void do_cancel(int s)
+ 	exit(1);
+ }
+ 
++#define PAGE_SETTLE_SECONDS 5
++
+ static void do_print(int fd)
+ {
+ 	bool in_job = false;
+@@ -319,6 +322,14 @@ static void do_print(int fd)
+ 			}
+ 			free(cached_page);
+ 			cached_page = NULL;
++
++			/* This printer misfeeds on back-to-back pages: finish the
++			 * printer job after every page and let it settle. */
++			fprintf(stderr, "DEBUG: CAPT: rastertocapt: single-page mode, ending job after page %u\n", state->ipage);
++			if (ops->job_epilogue)
++				ops->job_epilogue(state);
++			in_job = false;
++			sleep(PAGE_SETTLE_SECONDS);
+ 		}
+ 	}
+ 
