@@ -64,6 +64,11 @@ Add at the end:
 
 `ReadyPaperSizes A4` stops iPhones being told that only US paper is loaded.
 
+### /etc/cups/cups-files.conf
+Add `TempDir /tmp`, if `/tmp` is in memory (`findmnt -no FSTYPE /tmp` prints `tmpfs`).
+Converting a page needs temporary space. By default that is on the disk under `/var/spool/cups/tmp`, so a full disk
+gives an empty job that still shows as completed.
+
 ### /etc/avahi/avahi-daemon.conf
 Under `[publish]` add `publish-a-on-ipv6=yes`. Keep `use-ipv6=yes`.
 The Android phone only received printserver's IPv6 announcements and needs the IPv4 address in them.
@@ -89,18 +94,20 @@ If the host's name or IP changes, update `ServerAlias`, the `Allow` range and th
 | Job stuck, or stalls after a cancel | `cancel -a Canon_LBP2900`, power-cycle the printer, print one page |
 | Missing on Android | Check Wi-Fi, reopen the print screen, check the avahi setting. With adb: `dumpsys servicediscovery` must show `ip4: [192.0.2.10]` |
 | iPhone job finishes, no paper | Check whether its URF file header says 0 pages; that converted to an empty page in a test |
+| Job completes but nothing prints, log says `CAPT: no pages in job` | Run `df -h /`. If the disk is full, free space and check `TempDir` above. Incoming jobs are still saved to the disk, so `TempDir` alone does not replace free space. Reprint with `lp -i JOB_NUMBER -H restart` |
 | Errors | `/var/log/cups/error_log`; use `cupsctl --debug-logging`, then `cupsctl --no-debug-logging` |
 
 A CUPS upgrade may eventually drop PPD drivers (CUPS already warns about this). If printing breaks
 after an upgrade, check that first.
 
 ## Undo
-Back up `/etc/cups/cupsd.conf` and `/etc/avahi/avahi-daemon.conf` before editing, and restore them to undo.
+Back up `/etc/cups/cupsd.conf`, `/etc/cups/cups-files.conf` and `/etc/avahi/avahi-daemon.conf` before editing, and restore them to undo.
 
 ## Tested
 - Prints completed from Windows, two Android phones and an iPhone.
 - Patch and build commands: clean rebuild on the host worked. The package install, `lpadmin` and
   Windows commands were not re-run from this note on a fresh machine.
+- `TempDir /tmp`: a page that had failed on a full disk printed after this change, with the disk still full.
 - Not tested: automatic resume after running out of paper.
 
 ## Credits and licence
